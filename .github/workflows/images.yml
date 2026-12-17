@@ -1,0 +1,197 @@
+name: Images (LOS 24 recovery + vendor_dlkm)
+
+# Second CI. Triggered by the kernel CI's published tag, it hijacks the AOSP 24
+# build with a *selected* sync (curated common_base.xml + this repo's ported
+# device tree) and builds the images the ROM needs from our kernel:
+#   boot.img, vendor_boot.img (AOSP recovery inside), vendor_dlkm.img
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      kernel_tarball_url:
+        description: 'Kernel tarball URL (default: this repo ci-bringup release)'
+        required: false
+        default: ''
+      targets:
+        description: 'Make targets'
+        required: true
+        default: 'bootimage vendorbootimage vendor_dlkmimage'
+      use_ccache:
+        description: 'Enable ccache'
+        type: boolean
+        default: true
+
+concurrency:
+  group: images-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-images:
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    permissions:
+      contents: write
+      actions: write
+    env:
+      CLANG_VERSION: r639965
+      TOOLCHAIN_ROOT: ${{ github.workspace }}/toolchain
+      KERNEL_TARBALL_URL: ${{ inputs.kernel_tarball_url || format('https://github.com/{0}/releases/download/ci-bringup/advan-x1-vendor-kernel.tar.xz', github.repository) }}
+
+    steps:
+      - name: Checkout this repo (manifest + ported device tree)
+        uses: actions/checkout@v6
+        with:
+          path: src
+
+      - name: Free disk space
+        timeout-minutes: 10
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL /usr/local/share/boost /etc/mysql /var/lib/mysql || true
+          sudo apt-get clean
+          df -h /
+
+      - name: Swap and zram
+        timeout-minutes: 5
+        run: |
+          sudo fallocate -l 24G /swapfile 2>/dev/null || sudo fallocate -l 8G /swapfile
+          sudo chmod 600 /swapfile && sudo mkswap /swapfile && sudo swapon -p 10 /swapfile
+          if sudo modprobe zram num_devices=1 2>/dev/null; then
+            echo zstd | sudo tee /sys/block/zram0/comp_algorithm >/dev/null || true
+            echo 12G | sudo tee /sys/block/zram0/disksize >/dev/null
+            sudo mkswap /dev/zram0 && sudo swapon -p 100 /dev/zram0 || true
+          fi
+          free -h
+
+      - name: Install build deps and repo
+        timeout-minutes: 10
+        run: |
+          echo 'Acquire::ForceIPv4 "true";' | sudo tee /etc/apt/apt.conf.d/99force-ipv4
+          sudo apt-get -o Acquire::Retries="3" update -qq
+          sudo apt-get -o Acquire::Retries="3" install -y --no-install-recommends ccache device-tree-compiler g++-multilib gcc-multilib git-lfs kmod lib32ncurses-dev lib32z1-dev libelf-dev libncurses-dev libxml2-utils lz4 python-is-python3
+          mkdir -p "$HOME/bin"
+          curl -fsSL https://storage.googleapis.com/git-repo-downloads/repo -o "$HOME/bin/repo"
+          chmod +x "$HOME/bin/repo"
+          echo "$HOME/bin" >> "$GITHUB_PATH"
+          git config --global color.ui false
+
+      - name: Restore Google Clang cache
+        id: clang-cache
+        uses: actions/cache/restore@v6
+        with:
+          path: toolchain/clang-${{ env.CLANG_VERSION }}
+          key: aosp-clang-${{ env.CLANG_VERSION }}-full-${{ runner.os }}
+
+      - name: Setup Google Clang (full, with libcxx)
+        timeout-minutes: 12
+        run: |
+          curl -fsSL --retry 3 https://raw.githubusercontent.com/sysretq0/advan-x1-android-mainline/main/scripts/setup-google-clang.sh -o /tmp/setup-google-clang.sh
+          chmod +x /tmp/setup-google-clang.sh
+          CLANG_DIR="$(CLANG_VERSION=$CLANG_VERSION TOOLCHAIN_ROOT=$TOOLCHAIN_ROOT /tmp/setup-google-clang.sh)"
+          echo "$CLANG_DIR/bin" >> "$GITHUB_PATH"
+          echo "CLANG_DIR=$CLANG_DIR" >> "$GITHUB_ENV"
+          "$CLANG_DIR/bin/clang" --version | head -n 2
+
+      - name: Save Google Clang cache
+        if: steps.clang-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: toolchain/clang-${{ env.CLANG_VERSION }}
+          key: aosp-clang-${{ env.CLANG_VERSION }}-full-${{ runner.os }}
+
+      - name: Restore ccache
+        id: ccache-restore
+        uses: actions/cache/restore@v6
+        with:
+          path: ~/.cache/ccache
+          key: ccache-img-${{ runner.os }}-${{ github.ref_name }}-${{ github.sha }}
+          restore-keys: |
+            ccache-img-${{ runner.os }}-${{ github.ref_name }}-
+            ccache-img-${{ runner.os }}-main-
+
+      - name: Repo init with selected sync
+        timeout-minutes: 20
+        run: |
+          mkdir -p los/.repo/local_manifests
+          cd los
+          repo init --depth=1 --partial-clone --clone-filter=blob:none -u "${{ github.event.repository.html_url }}" -m local_manifests/common_base.xml -b main
+          cp ../src/local_manifests/x1_vendor.xml .repo/local_manifests/
+          ls .repo/local_manifests/
+
+      - name: Repo sync
+        timeout-minutes: 120
+        run: |
+          cd los
+          repo sync -c --no-tags --force-sync -j"$(nproc)"
+          df -h
+
+      - name: Wire clang overlay and kernel into the device tree
+        timeout-minutes: 20
+        run: |
+          cd los
+          DT=device/advan/x1_vendor
+          mkdir -p prebuilts/clang/host/linux-x86/soong
+          cp "$DT/clang_overlay/Android.bp.in" prebuilts/clang/host/linux-x86/Android.bp
+          cp "$DT/clang_overlay/soong/Android.bp.in" prebuilts/clang/host/linux-x86/soong/Android.bp
+          cp "$DT/clang_overlay/soong/clangprebuilts.go" prebuilts/clang/host/linux-x86/soong/clangprebuilts.go
+          ln -sfn "$CLANG_DIR" "prebuilts/clang/host/linux-x86/clang-$CLANG_VERSION"
+          curl -fsSL --retry 3 -o /tmp/kernel.tar.xz "$KERNEL_TARBALL_URL"
+          rm -rf /tmp/krel
+          mkdir -p /tmp/krel
+          tar -xJf /tmp/kernel.tar.xz -C /tmp/krel
+          rm -rf "$DT/prebuilt-kernel"
+          mkdir -p "$DT/prebuilt-kernel"
+          cp -a /tmp/krel/kernel/. "$DT/prebuilt-kernel"/
+          ls "$DT/prebuilt-kernel"
+          find "$DT/prebuilt-kernel/modules_dlkm" -name '*.ko' | wc -l
+          find "$DT/prebuilt-kernel/modules_ramdisk" -name '*.ko' | wc -l
+
+      - name: Build recovery and vendor_dlkm
+        timeout-minutes: 180
+        env:
+          CCACHE_DIR: ${{ github.workspace }}/.ccache
+          USE_CCACHE: 1
+        run: |
+          cd los
+          set +u
+          source build/envsetup.sh
+          source vendor/lineage/vars/aosp_target_release
+          set -u
+          ccache --set-config=max_size=10G
+          ccache --set-config=compression=true
+          ccache -z
+          lunch "lineage_x1_vendor-${aosp_target_release}-userdebug"
+          m -j"$(nproc)" ALLOW_MISSING_DEPENDENCIES=true bootimage vendorbootimage vendor_dlkmimage
+          ccache -s
+
+      - name: Save ccache
+        if: steps.ccache-restore.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: ~/.cache/ccache
+          key: ccache-img-${{ runner.os }}-${{ github.ref_name }}-${{ github.sha }}
+
+      - name: Collect images
+        timeout-minutes: 10
+        run: |
+          OUT="los/out/target/product/x1_vendor"
+          mkdir -p pkg
+          ls -lh "$OUT"/*.img 2>/dev/null || true
+          for img in boot.img vendor_boot.img vendor_dlkm.img dtbo.img; do
+            if [ -f "$OUT/$img" ]; then cp -f "$OUT/$img" pkg/; fi
+          done
+          test -f pkg/boot.img
+          test -f pkg/vendor_boot.img
+          cd pkg && sha256sum * > sha256sums.txt && cat sha256sums.txt
+
+      - name: Publish rolling images release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          NOTES="LOS 24 images built from the vendor kernel: boot.img, vendor_boot.img (AOSP recovery inside), vendor_dlkm.img, dtbo.img."
+          if gh release view images-ci >/dev/null 2>&1; then
+            gh release edit images-ci --notes "$NOTES"
+            gh release upload images-ci pkg/* --clobber
+          else
+            gh release create images-ci pkg/* --title "LOS 24 images (rolling)" --notes "$NOTES" --prerelease
+          fi

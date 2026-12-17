@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Vendor trees for the Advan X1 stock-userspace LOS 24 build.
+  Mirrors device/advan/X1/lumine.dependencies (bynx branches) plus the
+  sepolicy_vndr branch that tree's sep-mtk checkout actually uses (camellia).
+  The kernel path is overwritten at build time with this repo's artifacts.
+-->
+<manifest>
+  <remote name="gh" fetch="https://github.com/" />
+  <remote name="lumine" fetch="https://github.com/LumineDroid-Devices/" />
+
+  <project name="android_device_advan_X1"
+           path="device/advan/X1" remote="lumine" revision="bynx" />
+  <project name="android_device_advan_X1-kernel"
+           path="device/advan/X1-kernel" remote="lumine" revision="bynx" />
+  <project name="proprietary_vendor_advan_X1"
+           path="vendor/advan/X1" remote="lumine" revision="bynx" />
+  <project name="LumineDroid/android_hardware_mediatek"
+           path="hardware/mediatek" remote="gh" revision="bynx" />
+  <project name="LumineDroid/android_device_mediatek_sepolicy_vndr"
+           path="device/mediatek/sepolicy_vndr" remote="gh" revision="camellia" />
+</manifest>

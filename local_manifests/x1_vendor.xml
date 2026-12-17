@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Ported device tree for the vendor kernel (stock-userspace images).
+  Layered on top of common_base.xml, which carries the curated AOSP 24 project
+  list; this file adds only the device tree, which lives in this same repo so
+  the kernel artifacts and the build config never come from two places.
+-->
+<manifest>
+  <remote name="sysretq0" fetch="https://github.com/sysretq0/" revision="main" />
+  <remote name="lumine" fetch="https://github.com/LumineDroid-Devices/" />
+  <remote name="luminemtk" fetch="https://github.com/LumineDroid/" />
+
+  <project path="device/advan/x1_vendor"
+           name="advan-x1-vendor-kernel" remote="sysretq0" revision="main" />
+</manifest>

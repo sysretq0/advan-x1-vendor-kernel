@@ -1,0 +1,169 @@
+name: Build Advan X1 vendor kernel (MT6789, 5.10)
+
+on:
+  push:
+    branches: [ main ]
+    paths:
+      - 'config/**'
+      - 'scripts/**'
+      - 'dts/**'
+      - '.github/workflows/build.yml'
+      - 'Makefile'
+      - 'drivers/misc/mediatek/**'
+      - 'arch/arm64/configs/**'
+  pull_request:
+    branches: [ main ]
+  workflow_dispatch:
+    inputs:
+      use_ccache:
+        description: 'Enable ccache compiler cache'
+        type: boolean
+        default: true
+      extra_configfrags:
+        description: 'Optional space-separated extra config fragments'
+        required: false
+        default: ''
+
+concurrency:
+  group: vendor-kernel-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    permissions:
+      contents: write
+      actions: write
+    env:
+      # Shared pin with advan-x1-linux (Clang 24.0.1). Slim variant: no libc++,
+      # no Rust bindgen — kbuild needs neither.
+      CLANG_VERSION: r639965
+      TOOLCHAIN_ROOT: ${{ github.workspace }}/toolchain
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+
+      - name: Configure swap and APT dependencies
+        timeout-minutes: 5
+        run: |
+          sudo fallocate -l 4G /swapfile 2>/dev/null || true
+          sudo chmod 600 /swapfile 2>/dev/null || true
+          sudo mkswap /swapfile 2>/dev/null || true
+          sudo swapon /swapfile 2>/dev/null || true
+
+          echo 'Acquire::ForceIPv4 "true";' | sudo tee /etc/apt/apt.conf.d/99force-ipv4
+          sudo apt-get -o Acquire::Retries="3" update -qq
+          sudo apt-get -o Acquire::Retries="3" install -y --no-install-recommends \
+            device-tree-compiler libelf-dev kmod ccache
+
+      - name: Restore slim Google Clang cache
+        id: clang-cache
+        uses: actions/cache/restore@v6
+        with:
+          path: toolchain/clang-${{ env.CLANG_VERSION }}
+          key: aosp-clang-${{ env.CLANG_VERSION }}-kernel-slim-${{ runner.os }}
+
+      - name: Setup Google Clang (kernel-slim)
+        timeout-minutes: 10
+        run: |
+          CLANG_DIR="$(PRUNE_FOR_KERNEL=1 ./scripts/setup-google-clang.sh)"
+          echo "$CLANG_DIR/bin" >> "$GITHUB_PATH"
+          echo "CLANG_DIR=$CLANG_DIR" >> "$GITHUB_ENV"
+          "$CLANG_DIR/bin/clang" --version | head -n 2
+
+      - name: Save slim Google Clang cache
+        if: steps.clang-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: toolchain/clang-${{ env.CLANG_VERSION }}
+          key: aosp-clang-${{ env.CLANG_VERSION }}-kernel-slim-${{ runner.os }}
+
+      - name: Setup ccache
+        id: ccache-restore
+        if: ${{ github.event_name != 'workflow_dispatch' || inputs.use_ccache == true }}
+        uses: actions/cache/restore@v6
+        with:
+          path: ~/.cache/ccache
+          key: ccache-vendor-arm64-${{ runner.os }}-${{ github.ref_name }}-${{ github.sha }}
+          restore-keys: |
+            ccache-vendor-arm64-${{ runner.os }}-${{ github.ref_name }}-
+            ccache-vendor-arm64-${{ runner.os }}-main-
+
+      - name: Configure ccache
+        run: |
+          if [ "${{ github.event_name != 'workflow_dispatch' || inputs.use_ccache == true }}" = "true" ]; then
+            echo "CC_LAUNCHER=ccache " >> "$GITHUB_ENV"
+            mkdir -p ~/.cache/ccache
+            ccache --set-config=max_size=2.0G
+            ccache --set-config=compression=true
+            ccache --set-config=base_dir="$GITHUB_WORKSPACE"
+            ccache --set-config=compiler_check="%compiler% --version"
+            ccache --set-config=sloppiness=time_macros,include_file_mtime,file_macro
+            ccache -z
+          else
+            echo "CC_LAUNCHER=" >> "$GITHUB_ENV"
+          fi
+
+      - name: Compile kernel Image, Image.gz and modules
+        id: compile-kernel
+        timeout-minutes: 110
+        env:
+          KBUILD_BUILD_TIMESTAMP: ""
+          KBUILD_BUILD_USER: builder
+          KBUILD_BUILD_HOST: github-actions
+          CCACHE_BASEDIR: ${{ github.workspace }}
+          CCACHE_NOHASHDIR: "true"
+          EXTRA_CONFIGFRAGS: ${{ inputs.extra_configfrags }}
+        run: ./scripts/build-kernel.sh
+
+      - name: Save ccache
+        if: ${{ steps.compile-kernel.outcome == 'success' && (github.event_name != 'workflow_dispatch' || inputs.use_ccache == true) && steps.ccache-restore.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@v6
+        with:
+          path: ~/.cache/ccache
+          key: ccache-vendor-arm64-${{ runner.os }}-${{ github.ref_name }}-${{ github.sha }}
+
+      - name: Stage DTB and vendor_dlkm modules
+        timeout-minutes: 15
+        run: ./scripts/make-artifacts.sh
+
+      - name: Package kernel tarball
+        timeout-minutes: 10
+        run: |
+          cd out/artifacts
+          XZ_OPT="-9e -T0" tar -cJf "$GITHUB_WORKSPACE/advan-x1-vendor-kernel.tar.xz" \
+            Image Image.gz mt6789-advan-x1.dtb vendor_dlkm kernel \
+            kernel.config kernelrelease.txt ack_sha.txt sha256sums.txt
+          ls -lh "$GITHUB_WORKSPACE/advan-x1-vendor-kernel.tar.xz"
+
+      - name: Upload kernel artifact
+        uses: actions/upload-artifact@v6
+        with:
+          name: advan-x1-vendor-kernel
+          path: advan-x1-vendor-kernel.tar.xz
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Publish rolling ci-bringup release
+        if: ${{ github.ref == 'refs/heads/main' && github.event_name != 'pull_request' }}
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          KVER="$(cat out/kernelrelease.txt)"
+          NOTES="$(printf 'Automated vendor-kernel build (MT6789 / 5.10).\n\n- Commit: `%s`\n- kernel: `%s`\n- core: ACK android12-5.10-lts 5.10.276 (`%s`)\n- vendor layer: mp01 5.10.233 (alps-mp-s0.mp1-V17.88)\n- modules: %s (all built, debug-stripped)\n' \
+            "${GITHUB_SHA}" "${KVER}" "$(cat out/ack_sha.txt)" \
+            "$(find out/artifacts/vendor_dlkm -name '*.ko' | wc -l)")"
+          if gh release view ci-bringup >/dev/null 2>&1; then
+            gh release edit ci-bringup --target "${GITHUB_SHA}" --notes "$NOTES"
+            gh release upload ci-bringup \
+              "$GITHUB_WORKSPACE/advan-x1-vendor-kernel.tar.xz" \
+              out/artifacts/sha256sums.txt --clobber
+          else
+            gh release create ci-bringup \
+              "$GITHUB_WORKSPACE/advan-x1-vendor-kernel.tar.xz" \
+              out/artifacts/sha256sums.txt \
+              --title "CI bringup (rolling)" --notes "$NOTES" --prerelease \
+              --target "${GITHUB_SHA}"
+          fi

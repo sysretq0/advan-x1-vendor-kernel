@@ -1,0 +1,35 @@
+file	decision	note
+Documentation/ABI/testing/sysfs-fs-f2fs	UNRESOLVED	needs manual attention
+Documentation/arm64/silicon-errata.rst	UNRESOLVED	needs manual attention
+Documentation/devicetree/bindings/memory-controllers/mediatek,smi-common.txt	UNRESOLVED	needs manual attention
+Documentation/devicetree/bindings/memory-controllers/mediatek,smi-larb.txt	UNRESOLVED	needs manual attention
+android/abi_gki_aarch64.xml	UNRESOLVED	needs manual attention
+arch/arm64/configs/gki_defconfig	UNRESOLVED	needs manual attention
+arch/x86/configs/gki_defconfig	UNRESOLVED	needs manual attention
+build.config.gki.aarch64	UNRESOLVED	needs manual attention
+drivers/dma-buf/heaps/system_heap.c	UNRESOLVED	needs manual attention
+drivers/dma/mediatek/mtk-uart-apdma.c	UNRESOLVED	needs manual attention
+drivers/i2c/busses/i2c-mt65xx.c	UNRESOLVED	needs manual attention
+drivers/media/platform/Kconfig	UNRESOLVED	needs manual attention
+drivers/misc/Kconfig	UNRESOLVED	needs manual attention
+drivers/misc/Makefile	UNRESOLVED	needs manual attention
+drivers/scsi/scsi_lib.c	UNRESOLVED	needs manual attention
+drivers/scsi/ufs/Kconfig	UNRESOLVED	needs manual attention
+drivers/scsi/ufs/Makefile	UNRESOLVED	needs manual attention
+drivers/scsi/ufs/ufshcd.c	UNRESOLVED	needs manual attention
+drivers/staging/android/ion/heaps/Kconfig	UNRESOLVED	needs manual attention
+drivers/staging/android/ion/heaps/Makefile	UNRESOLVED	needs manual attention
+drivers/usb/host/xhci-ring.c	UNRESOLVED	needs manual attention
+fs/coredump.c	UNRESOLVED	needs manual attention
+fs/f2fs/node.c	UNRESOLVED	needs manual attention
+fs/fuse/dev.c	VENDOR-MTK	upstream 5.10.276 fixes deferred
+include/linux/page-flags.h	VENDOR-MTK	upstream 5.10.276 fixes deferred
+include/trace/events/mmflags.h	VENDOR-MTK	upstream 5.10.276 fixes deferred
+kernel/irq/irqdesc.c	VENDOR-MTK	upstream 5.10.276 fixes deferred
+kernel/printk/printk_ringbuffer.c	VENDOR-MTK	upstream 5.10.276 fixes deferred
+kernel/time/alarmtimer.c	VENDOR-MTK	upstream 5.10.276 fixes deferred
+kernel/time/tick-broadcast.c	VENDOR-MTK	upstream 5.10.276 fixes deferred
+kernel/time/timer.c	VENDOR-MTK	upstream 5.10.276 fixes deferred
+mm/Kconfig	VENDOR-MTK	upstream 5.10.276 fixes deferred
+mm/memcontrol.c	VENDOR-MTK	upstream 5.10.276 fixes deferred
+sound/soc/codecs/mt6359.c	VENDOR-MTK	upstream 5.10.276 fixes deferred

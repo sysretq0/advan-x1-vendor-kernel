@@ -1,0 +1,21 @@
+# Advan X1 vendor kernel — module support.
+#
+# The stock device is GKI-shaped: MTK drivers live in vendor_boot/vendor_dlkm as
+# modules. The MGK-style platform defconfig (k61v1_64_bsp_k510_defconfig) builds
+# everything =y because it has no CONFIG_MODULES at all, which silently collapses
+# every `=m` request in it to `=y`. This fragment restores the module split.
+#
+# MODVERSIONS is off deliberately: every module in the resulting image is built
+# by us from this tree, so there is no foreign KMI to check against. (Stock
+# modules still load into an unmodversioned kernel; __versions is ignored.)
+CONFIG_MODULES=y
+CONFIG_MODULE_FORCE_LOAD=y
+CONFIG_MODULE_UNLOAD=y
+CONFIG_MODVERSIONS=n
+CONFIG_MODULE_SIG=n
+CONFIG_MODULE_COMPRESS_NONE=y
+
+# Trim the build: no debug info / BTF / CFI in bringup artifacts.
+CONFIG_DEBUG_INFO_NONE=y
+CONFIG_DEBUG_INFO_BTF=n
+CONFIG_CFI_CLANG=n
